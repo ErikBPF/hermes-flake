@@ -28,7 +28,7 @@
     };
 
     hermes-agent-src = {
-      url = "github:NousResearch/hermes-agent/v0.23.6";
+      url = "github:NousResearch/hermes-agent/v1.0.0";
       flake = false;
     };
 
