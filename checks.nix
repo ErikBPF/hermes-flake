@@ -67,91 +67,92 @@ in {
       ${lib.escapeShellArg upstreamLock.locked.rev} > $out
   '';
 
-  updater-mutation-only = assert lib.assertMsg (rejectedReleases == [])
-  "package provenance rejects accepted release tags: ${lib.concatStringsSep ", " rejectedReleases}";
-  assert lib.assertMsg (acceptedInvalidTags == [])
-  "package provenance accepts malformed release tags: ${lib.concatStringsSep ", " acceptedInvalidTags}";
-    pkgs.runCommand "hermes-updater-mutation-only" {
-      nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.curl pkgs.gnugrep pkgs.gnused pkgs.jq];
-    } ''
-      export PATH="${mockUpdateNix}/bin:$PATH"
-      sourceRoot=${self}
-      fixtureRoot=$PWD
-      failures=0
-      assert() {
-        label=$1
-        shift
-        if ! "$@"; then
-          echo "FAIL $label" >&2
-          failures=$((failures + 1))
-        fi
-      }
-      fresh() {
-        cd "$fixtureRoot"
-        caseRoot=$(mktemp -d "$fixtureRoot/case.XXXXXX")
-        mkdir "$caseRoot/scripts"
-        cp "$sourceRoot/flake.nix" "$sourceRoot/flake.lock" "$caseRoot/"
-        cp "$sourceRoot/scripts/update-version.sh" "$caseRoot/scripts/"
-        chmod -R u+w "$caseRoot"
-        cd "$caseRoot"
-        sed -i 's|github:NousResearch/hermes-agent/[^\"]*|github:NousResearch/hermes-agent/v2098.12.31|' flake.nix
-        cp flake.nix original-flake.nix
-        cp flake.lock original-flake.lock
-        export NIX_CALLS="$caseRoot/nix-calls"
-        : > "$NIX_CALLS"
-        export TMPDIR="$caseRoot"
-        export MOCK_NIX_FAIL=0
-      }
-      run_updater() {
-        status=0
-        bash ./scripts/update-version.sh "$@" > updater.log 2>&1 || status=$?
-      }
-      unchanged() {
-        assert "$tag flake.nix unchanged" cmp original-flake.nix flake.nix
-        assert "$tag flake.lock unchanged" cmp original-flake.lock flake.lock
-      }
-      predicate=$(sed -n "s/.*grep -Eq '\([^']*\)'; then/\1/p" \
-        "$sourceRoot/.github/workflows/auto-tag-bump.yml")
-      [ "$(printf '%s\n' "$predicate" | grep -c .)" = 1 ] || {
-        echo 'FAIL workflow predicate must have exactly one match' >&2
-        exit 1
-      }
-      for tag in ${lib.escapeShellArgs releaseTags}; do
-        assert "$tag workflow accepts stable release" grep -Eq "$predicate" <<< "$tag"
+  updater-mutation-only =
+    assert lib.assertMsg (rejectedReleases == [])
+    "package provenance rejects accepted release tags: ${lib.concatStringsSep ", " rejectedReleases}";
+    assert lib.assertMsg (acceptedInvalidTags == [])
+    "package provenance accepts malformed release tags: ${lib.concatStringsSep ", " acceptedInvalidTags}";
+      pkgs.runCommand "hermes-updater-mutation-only" {
+        nativeBuildInputs = [pkgs.bash pkgs.coreutils pkgs.curl pkgs.gnugrep pkgs.gnused pkgs.jq];
+      } ''
+        export PATH="${mockUpdateNix}/bin:$PATH"
+        sourceRoot=${self}
+        fixtureRoot=$PWD
+        failures=0
+        assert() {
+          label=$1
+          shift
+          if ! "$@"; then
+            echo "FAIL $label" >&2
+            failures=$((failures + 1))
+          fi
+        }
+        fresh() {
+          cd "$fixtureRoot"
+          caseRoot=$(mktemp -d "$fixtureRoot/case.XXXXXX")
+          mkdir "$caseRoot/scripts"
+          cp "$sourceRoot/flake.nix" "$sourceRoot/flake.lock" "$caseRoot/"
+          cp "$sourceRoot/scripts/update-version.sh" "$caseRoot/scripts/"
+          chmod -R u+w "$caseRoot"
+          cd "$caseRoot"
+          sed -i 's|github:NousResearch/hermes-agent/[^\"]*|github:NousResearch/hermes-agent/v2098.12.31|' flake.nix
+          cp flake.nix original-flake.nix
+          cp flake.lock original-flake.lock
+          export NIX_CALLS="$caseRoot/nix-calls"
+          : > "$NIX_CALLS"
+          export TMPDIR="$caseRoot"
+          export MOCK_NIX_FAIL=0
+        }
+        run_updater() {
+          status=0
+          bash ./scripts/update-version.sh "$@" > updater.log 2>&1 || status=$?
+        }
+        unchanged() {
+          assert "$tag flake.nix unchanged" cmp original-flake.nix flake.nix
+          assert "$tag flake.lock unchanged" cmp original-flake.lock flake.lock
+        }
+        predicate=$(sed -n "s/.*grep -Eq '\([^']*\)'; then/\1/p" \
+          "$sourceRoot/.github/workflows/auto-tag-bump.yml")
+        [ "$(printf '%s\n' "$predicate" | grep -c .)" = 1 ] || {
+          echo 'FAIL workflow predicate must have exactly one match' >&2
+          exit 1
+        }
+        for tag in ${lib.escapeShellArgs releaseTags}; do
+          assert "$tag workflow accepts stable release" grep -Eq "$predicate" <<< "$tag"
+          fresh
+          run_updater --version "$tag"
+          assert "$tag updater accepts stable release" test "$status" = 0
+          assert "$tag source URL updated" grep -Fq "github:NousResearch/hermes-agent/$tag\"" flake.nix
+          if cmp -s original-flake.lock flake.lock; then
+            assert "$tag lock changed" false
+          fi
+          assert "$tag exactly one upstream update" test "$(cat "$NIX_CALLS")" = 'flake update hermes-agent-src'
+          fresh
+          run_updater --check --version "$tag"
+          assert "$tag check-only update available" test "$status" = 1
+          unchanged
+          assert "$tag check-only no Nix calls" test ! -s "$NIX_CALLS"
+        done
+        for tag in ${lib.escapeShellArgs invalidTags}; do
+          if grep -Eq "$predicate" <<< "$tag"; then
+            assert "$tag workflow rejects malformed release" false
+          fi
+          fresh
+          run_updater --version "$tag"
+          assert "$tag updater rejects malformed release" test "$status" = 2
+          unchanged
+          assert "$tag invalid no Nix calls" test ! -s "$NIX_CALLS"
+        done
+        tag=v2099.1.1
         fresh
+        export MOCK_NIX_FAIL=1
         run_updater --version "$tag"
-        assert "$tag updater accepts stable release" test "$status" = 0
-        assert "$tag source URL updated" grep -Fq "github:NousResearch/hermes-agent/$tag\"" flake.nix
-        if cmp -s original-flake.lock flake.lock; then
-          assert "$tag lock changed" false
-        fi
-        assert "$tag exactly one upstream update" test "$(cat "$NIX_CALLS")" = 'flake update hermes-agent-src'
-        fresh
-        run_updater --check --version "$tag"
-        assert "$tag check-only update available" test "$status" = 1
+        assert 'failed lock update returns nonzero' test "$status" != 0
         unchanged
-        assert "$tag check-only no Nix calls" test ! -s "$NIX_CALLS"
-      done
-      for tag in ${lib.escapeShellArgs invalidTags}; do
-        if grep -Eq "$predicate" <<< "$tag"; then
-          assert "$tag workflow rejects malformed release" false
-        fi
-        fresh
-        run_updater --version "$tag"
-        assert "$tag updater rejects malformed release" test "$status" = 2
-        unchanged
-        assert "$tag invalid no Nix calls" test ! -s "$NIX_CALLS"
-      done
-      tag=v2099.1.1
-      fresh
-      export MOCK_NIX_FAIL=1
-      run_updater --version "$tag"
-      assert 'failed lock update returns nonzero' test "$status" != 0
-      unchanged
-      assert 'failed lock update invoked exactly once' test "$(cat "$NIX_CALLS")" = 'flake update hermes-agent-src'
-      [ "$failures" = 0 ] || exit 1
-      touch "$out"
-    '';
+        assert 'failed lock update invoked exactly once' test "$(cat "$NIX_CALLS")" = 'flake update hermes-agent-src'
+        [ "$failures" = 0 ] || exit 1
+        touch "$out"
+      '';
 
   # ── Closure-size guard — catches accidental dep bloat ────────────────────
   # Base variant should stay under 1500 MB. Bump deliberately if upstream

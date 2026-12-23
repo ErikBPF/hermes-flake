@@ -159,7 +159,17 @@
   # Requires nodejs + electron at build time.
   hermesDesktop = let
     pmPackages = lib.filterAttrs (_: lib.isDerivation) (
-      pkgs.callPackage (hermesSrc + "/nix/pm-packages.nix") {}
+      pkgs.callPackage (hermesSrc + "/nix/pm-packages.nix") {
+        # Upstream pm-packages.nix unconditionally patches `patchelf` for
+        # NixOS/patchelf#674, which targets 0.19.2. Nixpkgs now defaults to
+        # 0.15.2 where that patch does not apply; patchelfUnstable is 0.19.2
+        # and already contains the fix, so ignore upstream's added patch.
+        patchelf =
+          pkgs.patchelf
+          // {
+            overrideAttrs = _: pkgs.patchelfUnstable;
+          };
+      }
     );
     hermesNpmLib = pkgs.callPackage ./lib.nix {inherit pmPackages hermesSrc;};
     generatedIcons = pkgs.callPackage (hermesSrc + "/nix/icons.nix") {
